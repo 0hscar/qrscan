@@ -208,16 +208,45 @@ class MainActivity : ComponentActivity() {
         scanner.process(input)
             .addOnSuccessListener { codes ->
                 val code = codes.firstOrNull { !it.rawValue.isNullOrEmpty() }
-                    ?: return@addOnSuccessListener
-                val value = code.rawValue ?: return@addOnSuccessListener
-                if (captured.compareAndSet(false, true)) {
-                    try {
-                        val existing = findCode(value, code.format)
-                        showResult(value, code.format, existing?.name)
-                    } catch (error: Exception) {
-                        showStorageError(error)
-                        showResult(value, code.format)
+                if (code == null) {
+                    finishFrame(proxy)
+                    return@addOnSuccessListener
+                }
+                val value = code.rawValue
+                if (value.isNullOrEmpty()) {
+                    finishFrame(proxy)
+                    return@addOnSuccessListener
+                }
+
+                fun displayResult(nearbyText: List<String>?) {
+                    if (captured.compareAndSet(false, true)) {
+                        try {
+                            val existing = findCode(value, code.format)
+                            showResult(value, code.format, existing?.name, nearbyText)
+                        } catch (error: Exception) {
+                            showStorageError(error)
+                            showResult(value, code.format, nearbyText = nearbyText)
+                        }
                     }
+                    finishFrame(proxy)
+                }
+
+                if (code.format == Barcode.FORMAT_QR_CODE && code.boundingBox != null) {
+                    recognizer.process(input)
+                        .addOnSuccessListener { text ->
+                            val barcodeBounds = code.boundingBox!!.toImageBounds()
+                            val lines = text.textBlocks.flatMap { block ->
+                                block.lines.mapNotNull { line ->
+                                    line.boundingBox?.let { bounds ->
+                                        RecognizedTextLine(line.text, bounds.toImageBounds())
+                                    }
+                                }
+                            }
+                            displayResult(NearbyNumberExtractor.findNearbyLines(barcodeBounds, lines))
+                        }
+                        .addOnFailureListener { displayResult(null) }
+                } else {
+                    displayResult(null)
                 }
             }
             .addOnFailureListener { finishFrame(proxy) }
@@ -226,7 +255,9 @@ class MainActivity : ComponentActivity() {
     private fun android.graphics.Rect.toImageBounds() = ImageBounds(left, top, right, bottom)
 
     private fun showCapturedResult(value: String, format: Int, nearbyText: List<String>?) {
-        if (captured.compareAndSet(false, true)) showResult(value, format, nearbyText)
+        if (captured.compareAndSet(false, true)) {
+            showResult(value, format, nearbyText = nearbyText)
+        }
     }
 
     private fun finishFrame(proxy: ImageProxy) {
@@ -237,7 +268,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showResult(value: String, scannedFormat: Int, existingName: String? = null) {
+    private fun showResult(
+        value: String,
+        scannedFormat: Int,
+        existingName: String? = null,
+        nearbyText: List<String>? = null
+    ) {
         isSavedListVisible = false
         cameraProvider?.unbindAll()
         val root = createRoot()
@@ -382,7 +418,7 @@ class MainActivity : ComponentActivity() {
             val search = EditText(this).apply {
                 hint = "Search saved codes"
                 textSize = 14f
-                singleLine = true
+                setSingleLine(true)
                 setPadding(dp(14), 0, dp(14), 0)
                 background = roundedBackground(Color.WHITE, 14f)
             }
